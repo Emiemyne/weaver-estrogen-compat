@@ -13,9 +13,12 @@ import net.minecraft.client.model.geom.builders.MeshDefinition;
 import net.minecraft.client.player.AbstractClientPlayer;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.world.entity.EquipmentSlot;
+import net.minecraft.world.item.ArmorItem;
 import net.minecraft.world.item.ItemStack;
 import oshi.util.tuples.Pair;
 import xox.labvorty.vortylib.utilities.VortyLibCurioUtilities;
+import xox.labvorty.weaversparadise.configs.ClientConfig;
+import xox.labvorty.weaversparadise.items.armor.ModelReplacer;
 import xox.labvorty.weaversparadise.items.clothing.defined.Upperwear;
 import xox.labvorty.weaversparadise.renderers.helpers.ColorHandlers;
 import xox.labvorty.weaversparadise.renderers.helpers.RenderingUtils;
@@ -72,6 +75,17 @@ public final class EstrogenBoobClothing {
             VertexConsumer vcTwo = utils.parseVC(buffers, info.dyeTwo(), info.texture().getTextureTwo(), typeName);
             part.render(poseStack, vcTwo, two.getB(), overlay, opaque(two.getA()));
         }
+    }
+
+    /**
+     * True when a Weavers Paradise cosplay (ModelReplacer curio) is worn and replaces the chest piece.
+     * Same condition HumanoidArmorLayerMixin of Weavers Paradise uses to draw the cosplay chest.
+     */
+    public static boolean cosplayReplacesChest(AbstractClientPlayer player) {
+        if (VortyLibCurioUtilities.findFirstCurioOfType(player, ModelReplacer.class) == null) return false;
+        ItemStack chest = player.getItemBySlot(EquipmentSlot.CHEST);
+        boolean chestArmorWorn = chest.getItem() instanceof ArmorItem armor && armor.getEquipmentSlot() == EquipmentSlot.CHEST;
+        return chestArmorWorn || ClientConfig.FULL_ARMOR.get();
     }
 
     private static int opaque(int argb) {
