@@ -19,7 +19,7 @@ public final class CompatConfig {
                 .comment("What to do with Estrogen's chest while a Weavers Paradise cosplay replaces the chest armor.",
                         "ARMOR_BOOBS_HIDDEN: the real chestplate's armor chest is not drawn, the bare chest still is.",
                         "ALL_HIDDEN: no chest is drawn at all.")
-                .defineEnum("cosplayChestMode", CosplayChestMode.ARMOR_BOOBS_HIDDEN);
+                .defineEnum("cosplayChestMode", CosplayChestMode.ALL_HIDDEN);
         SPEC = builder.build();
     }
 
