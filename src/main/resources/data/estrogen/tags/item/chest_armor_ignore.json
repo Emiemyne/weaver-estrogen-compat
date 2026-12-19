@@ -1,0 +1,49 @@
+{
+  "replace": false,
+  "values": [
+    {
+      "id": "weaversparadise:shirt_cotton",
+      "required": false
+    },
+    {
+      "id": "weaversparadise:shirt_silk",
+      "required": false
+    },
+    {
+      "id": "weaversparadise:long_sleeve_cotton",
+      "required": false
+    },
+    {
+      "id": "weaversparadise:sweater_wool",
+      "required": false
+    },
+    {
+      "id": "weaversparadise:poncho",
+      "required": false
+    },
+    {
+      "id": "weaversparadise:cotton_crop_top_long_sleeved",
+      "required": false
+    },
+    {
+      "id": "weaversparadise:t_shirt",
+      "required": false
+    },
+    {
+      "id": "weaversparadise:tank_top",
+      "required": false
+    },
+    {
+      "id": "weaversparadise:wool_vest",
+      "required": false
+    },
+    {
+      "id": "weaversparadise:cotton_hoodie",
+      "required": false
+    },
+    {
+      "id": "weaversparadise:wool_hoodie",
+      "required": false
+    }
+  ]
+}

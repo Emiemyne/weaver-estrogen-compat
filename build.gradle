@@ -1,0 +1,176 @@
+import groovy.json.JsonSlurper
+
+plugins {
+    id 'java-library'
+    id 'net.neoforged.moddev' version '2.0.105'
+    id 'idea'
+}
+
+version = mod_version
+group = mod_group_id
+
+repositories {
+    maven { name = "Curios maven"; url = "https://maven.theillusivec4.top/" }
+    maven { name = "Jared's maven"; url = "https://maven.blamejared.com/" }
+    maven { name = "Modrinth"; url = "https://api.modrinth.com/maven" }
+}
+
+base {
+    archivesName = mod_id
+}
+
+java.toolchain.languageVersion = JavaLanguageVersion.of(21)
+
+neoForge {
+    version = project.neo_version
+
+    parchment {
+        minecraftVersion = project.parchment_minecraft_version
+        mappingsVersion = project.parchment_mappings_version
+    }
+
+    runs {
+        client {
+            client()
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet(sourceSets.main)
+        }
+    }
+}
+
+dependencies {
+    // Weavers Paradise + VortyLib jars are downloaded into ./libs by the downloadCompatLibs task below.
+    compileOnly(fileTree(dir: 'libs', include: ['*.jar']))
+
+    // WP's item classes implement Curios interfaces
+    compileOnly("top.theillusivec4.curios:curios-neoforge:${curios_version}")
+    // Estrogen is deliberately NOT needed at compile time: the mixin targets it by name
+    // and the helper reads its chest part via reflection.
+}
+
+// ---------------------------------------------------------------------------------------------
+// Automatically fetch the compile-time libraries from Modrinth (official release jars).
+// slug -> optional pinned version_number ("" = newest release for NeoForge + Minecraft 1.21.1).
+// Override in gradle.properties or with -P, e.g. -Pweavers_paradise_version=v.1.6.4
+// Re-download everything with: ./gradlew downloadCompatLibs -Prefresh
+// VortyLib: if the Modrinth download fails it is built from https://github.com/Vortianski/VortyLib automatically
+// (force that with -Pvortylib_source=github).
+// ---------------------------------------------------------------------------------------------
+def compatLibs = [
+        (findProperty('weavers_paradise_slug') ?: 'weavers-paradise'): (findProperty('weavers_paradise_version') ?: ''),
+        (findProperty('vortylib_slug') ?: 'vortylib')                : (findProperty('vortylib_version') ?: '')
+]
+
+// Build VortyLib from its GitHub sources (https://github.com/Vortianski/VortyLib) and copy the NeoForge jar into libs.
+// Used when vortylib_source=github, or automatically if the Modrinth download of VortyLib fails.
+def buildVortyLibFromGithub = { File libsDir, File workDir, String branch ->
+    workDir.mkdirs()
+    def zip = new File(workDir, 'vortylib.zip')
+    def src = new File(workDir, 'src')
+    src.deleteDir()
+    logger.lifecycle("[compat-libs] vortylib: downloading GitHub sources (branch ${branch})")
+    new URL("https://codeload.github.com/Vortianski/VortyLib/zip/refs/heads/${branch}").openStream().withCloseable { input ->
+        zip.withOutputStream { out -> out << input }
+    }
+    ant.unzip(src: zip, dest: src)
+    def root = src.listFiles().find { it.isDirectory() }
+    def windows = System.getProperty('os.name').toLowerCase().contains('win')
+    def cmd = windows ? ['cmd', '/c', 'gradlew.bat', ':neoforge:build', '-x', 'test'] : ['sh', './gradlew', ':neoforge:build', '-x', 'test']
+    logger.lifecycle("[compat-libs] vortylib: building (this can take a few minutes the first time)...")
+    def proc = new ProcessBuilder(cmd).directory(root).redirectErrorStream(true).start()
+    proc.inputStream.eachLine { logger.info('[vortylib-build] ' + it) }
+    if (proc.waitFor() != 0) {
+        throw new GradleException("[compat-libs] Building VortyLib from GitHub failed. Run with --info to see the log, " +
+                "or put a VortyLib NeoForge 1.21.1 jar into ./libs manually.")
+    }
+    def jar = new File(root, 'neoforge/build/libs').listFiles({ File f ->
+        f.name.endsWith('.jar') && !f.name.contains('-dev') && !f.name.contains('-sources') && !f.name.contains('-shadow')
+    } as FileFilter)?.sort { -it.lastModified() }?.find()
+    if (!jar) throw new GradleException("[compat-libs] VortyLib build finished but no NeoForge jar was found.")
+    libsDir.listFiles({ File f -> f.name.startsWith('vortylib-') && f.name.endsWith('.jar') } as FileFilter)?.each { it.delete() }
+    new File(libsDir, 'vortylib-' + jar.name.replaceFirst('^vortylib-', '')).bytes = jar.bytes
+    logger.lifecycle("[compat-libs] vortylib: built ${jar.name}")
+}
+
+def downloadCompatLibsTask = tasks.register('downloadCompatLibs') {
+    group = 'setup'
+    description = 'Downloads Weavers Paradise and VortyLib (compile-time only) into ./libs'
+    def libsDir = layout.projectDirectory.dir('libs').asFile
+    def workDir = layout.buildDirectory.dir('vortylib-github').get().asFile
+    def mcVersion = minecraft_version
+    def refresh = project.hasProperty('refresh')
+    def vortySource = (findProperty('vortylib_source') ?: 'modrinth').toString()
+    def vortyBranch = (findProperty('vortylib_github_branch') ?: 'multi-1.21.1').toString()
+    outputs.upToDateWhen { false }
+
+    doLast {
+        libsDir.mkdirs()
+        compatLibs.each { slug, pinned ->
+            def isVorty = slug == (findProperty('vortylib_slug') ?: 'vortylib')
+            def existing = libsDir.listFiles({ File f -> f.name.startsWith(slug + '-') && f.name.endsWith('.jar') } as FileFilter)
+            if (existing && !refresh && !pinned) {
+                logger.lifecycle("[compat-libs] ${slug}: already present (${existing[0].name}), skipping. Use -Prefresh to update.")
+                return
+            }
+            if (isVorty && vortySource == 'github') {
+                buildVortyLibFromGithub(libsDir, workDir, vortyBranch)
+                return
+            }
+
+            try {
+                def query = "loaders=" + URLEncoder.encode('["neoforge"]', 'UTF-8') +
+                        "&game_versions=" + URLEncoder.encode("[\"${mcVersion}\"]", 'UTF-8')
+                def api = new URL("https://api.modrinth.com/v2/project/${slug}/version?${query}")
+                def conn = api.openConnection()
+                conn.setRequestProperty('User-Agent', 'weaver-estrogen-compat-build (modpack compat build script)')
+                def versions = new JsonSlurper().parse(conn.inputStream)
+
+                def chosen = pinned ? versions.find { it.version_number == pinned } :
+                        (versions.find { it.version_type == 'release' } ?: versions[0])
+                if (!chosen) {
+                    throw new GradleException("No NeoForge ${mcVersion} version found on Modrinth for '${slug}'" +
+                            (pinned ? " with version_number '${pinned}'" : ""))
+                }
+                def file = chosen.files.find { it.primary } ?: chosen.files[0]
+                def safeVersion = chosen.version_number.toString().replaceAll('[^A-Za-z0-9._-]', '_')
+                def target = new File(libsDir, "${slug}-${safeVersion}.jar")
+
+                existing?.each { it.delete() }
+                logger.lifecycle("[compat-libs] ${slug}: downloading ${chosen.version_number} -> ${target.name}")
+                def dl = new URL(file.url).openConnection()
+                dl.setRequestProperty('User-Agent', 'weaver-estrogen-compat-build (modpack compat build script)')
+                dl.inputStream.withCloseable { input -> target.withOutputStream { out -> out << input } }
+            } catch (Exception e) {
+                if (isVorty && vortySource != 'modrinth-only') {
+                    logger.warn("[compat-libs] vortylib: Modrinth download failed (${e.message}); falling back to building from GitHub")
+                    buildVortyLibFromGithub(libsDir, workDir, vortyBranch)
+                } else {
+                    throw new GradleException("[compat-libs] ${slug}: ${e.message}. Check the slug/version in gradle.properties " +
+                            "or put the jar into ./libs manually.", e)
+                }
+            }
+        }
+    }
+}
+
+tasks.named('compileJava') { dependsOn 'downloadCompatLibs' }
+neoForge.ideSyncTask downloadCompatLibsTask
+
+var generateModMetadata = tasks.register("generateModMetadata", ProcessResources) {
+    var replaceProperties = [
+            minecraft_version: minecraft_version, minecraft_version_range: minecraft_version_range,
+            neo_version: neo_version, loader_version_range: loader_version_range,
+            mod_id: mod_id, mod_name: mod_name, mod_license: mod_license, mod_version: mod_version,
+            mod_authors: mod_authors, mod_description: mod_description
+    ]
+    inputs.properties replaceProperties
+    expand replaceProperties
+    from "src/main/templates"
+    into "build/generated/sources/modMetadata"
+}
+sourceSets.main.resources.srcDir generateModMetadata
+neoForge.ideSyncTask generateModMetadata
